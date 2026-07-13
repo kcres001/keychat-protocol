@@ -20,8 +20,9 @@
 11. [MLS Group](#11-mls-group)
 12. [Media & File Transfer](#12-media--file-transfer)
 13. [Ecash Stamps](#13-ecash-stamps)
-14. [Cryptographic Primitives Reference](#14-cryptographic-primitives-reference)
-15. [Implementation Checklist](#15-implementation-checklist)
+14. [Payments](#14-payments)
+15. [Cryptographic Primitives Reference](#15-cryptographic-primitives-reference)
+16. [Implementation Checklist](#16-implementation-checklist)
 
 ---
 
@@ -498,6 +499,7 @@ All structured messages use the KCMessage v2 envelope. This is the content that 
 | `files` | `files` | Files, images, video, audio, voice |
 | `cashu` | `cashu` | Ecash token transfer |
 | `lightningInvoice` | `lightning` | Lightning invoice |
+| `arkTransfer` | `ark` | Ark transfer receipt (VTXO/arkoor send) |
 
 #### Signal 1:1 Kinds
 
@@ -699,6 +701,22 @@ The prekey bundle for establishing a Signal session with PQXDH. Sent via NIP-17 
 | `mint` | `string?` | No | Associated Cashu mint URL |
 | `hash` | `string?` | No | Payment hash (hex) |
 | `message` | `string?` | No | Optional text |
+
+#### KCArkTransferPayload
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `id` | `string?` | No | Sender-local transaction or movement ID; receivers treat it as opaque metadata |
+| `accountId` | `string` | Yes | Sender-local Ark account ID; opaque to the receiver and not portable across devices |
+| `recipient` | `string` | Yes | Ark address used for the completed arkoor send |
+| `amount` | `int` | Yes | Amount in satoshis |
+| `memo` | `string?` | No | Optional memo |
+| `status` | `pending \| success \| failed \| expired` | No | Sender-local transfer status; absent means `pending` |
+
+Ark transfer payloads are chat **receipts** for completed or pending Ark sends,
+not spendable credentials. They MUST NOT contain VTXO secrets, wallet seeds,
+proofs, or other bearer material. A receiver MUST NOT derive spendable balance
+from this payload; see §14.4 for the Ark payment flow.
 
 ### 4.6 Envelope Metadata Fields
 
@@ -1396,7 +1414,7 @@ Voice recordings use `category: "voice"` with additional fields:
 
 ## 13. Ecash Stamps
 
-Keychat uses Cashu ecash as anti-spam "postage stamps" for message delivery.
+Keychat uses Cashu ecash as anti-spam "postage stamps" for message delivery. Implementing Cashu ecash is **REQUIRED** for stamps; all other payment methods are optional and live in §14.
 
 ### 13.1 How It Works
 
@@ -1417,9 +1435,94 @@ The `<ecash_token_string>` is a Cashu token (base64 string starting with `cashuA
 
 ---
 
-## 14. Cryptographic Primitives Reference
+## 14. Payments
 
-### 14.1 Key Types
+Beyond ecash stamps (§13), Keychat can carry **in-chat payments** as message
+kinds (§4.5). Every payment method in this section is **OPTIONAL** — an
+implementation may support any subset or none of them. The only mandatory
+payment capability is Cashu ecash for stamps (§13), because stamps gate message
+delivery.
+
+Each method is a self-describing `KCMessage` kind. A client that does not
+support a given kind falls back to the message's `fallback` text (§4.7), so
+peers implementing different subsets stay interoperable.
+
+### 14.1 Implementation Requirements
+
+| Method | Message kind | Required? | Notes |
+|--------|--------------|-----------|-------|
+| Ecash stamp (Cashu) | relay extension (§13) | **Required** | Postage / anti-spam; not a chat payload |
+| Cashu token transfer | `cashu` | Optional | Peer-to-peer ecash token |
+| Lightning invoice | `lightningInvoice` | Optional | BOLT-11 request-to-pay |
+| Ark transfer | `arkTransfer` | Optional | Off-chain L2 receipt |
+
+Lightning payments may be produced or paid through any wallet backend — for
+example an LND node, a Nostr Wallet Connect (NWC) connection, or a custodial
+service. These backends are an **optional implementation choice** and define no
+additional wire format: the only Lightning object on the wire is the BOLT-11
+invoice in `KCLightningPayload`.
+
+### 14.2 Cashu Token Transfer (optional)
+
+A `cashu` message carries a Cashu token (`KCCashuPayload`, §4.5) as a bearer
+credential; the receiver redeems it at the named mint. Because the token is
+bearer material, it MUST be sent only inside an end-to-end encrypted message.
+
+### 14.3 Lightning Invoice (optional)
+
+A `lightningInvoice` message carries a BOLT-11 invoice (`KCLightningPayload`,
+§4.5) requesting payment. The recipient pays it with any Lightning wallet (LND,
+NWC, custodial, or an Ark-backed Lightning send — see §14.4). The protocol
+defines only the invoice on the wire; how it is paid is out of scope.
+
+### 14.4 Ark Transfer (optional)
+
+Keychat can transfer value over the **Ark protocol** — a bitcoin layer 2 for
+fast, low-cost, self-custodial payments. The protocol does not mandate a
+specific wallet implementation; any Ark wallet may be used — Second's **Bark**
+(`bark-wallet`) is one example.
+
+Unlike a Cashu token, an Ark payment is **not** a bearer credential carried in
+the message. The value moves off-chain between Ark wallets; the chat message is
+only a **receipt** — `arkTransfer` / `KCArkTransferPayload` (§4.5).
+
+#### How It Works
+
+```
+1. Sender's Ark wallet holds VTXOs (off-chain outputs) on an Ark server
+2. Sender performs an out-of-round "arkoor" send to the recipient's Ark
+   address — settled instantly, off-chain, with no on-chain transaction
+3. Sender emits an `arkTransfer` receipt over the normal encrypted chat
+   transport (Signal 1:1, Signal group, or MLS group)
+4. Receiver shows the receipt; it MAY best-effort refresh its local Ark
+   accounts but derives no spendable balance from the message
+```
+
+The value transfer (step 2) and the chat receipt (step 3) are independent: a
+delivered `arkTransfer` is not proof of settlement, and settlement does not
+depend on the receipt arriving.
+
+#### Addresses, Accounts, and Persistence
+
+- **Recipient**: an Ark address; the sender validates it before sending.
+- **Account id**: `ark:<network>:<server-host>` (e.g.
+  `ark:mainnet:ark.second.tech`), derived from the wallet's Ark configuration.
+  It names which Ark server/network the sender used and is opaque to the
+  receiver.
+- **Config**: `network` + Ark `server_address` + `esplora_address`; mainnet
+  defaults to `https://ark.second.tech`.
+- **Persistence**: the Ark wallet keeps its VTXO/key state locally;
+  implementations SHOULD encrypt it at rest (Keychat's reference wallet uses
+  SQLCipher, matching its Cashu wallet policy).
+
+The user keeps unilateral **exit**: any VTXO can be withdrawn on-chain at any
+time without the Ark server's cooperation.
+
+---
+
+## 15. Cryptographic Primitives Reference
+
+### 15.1 Key Types
 
 | Key | Curve / Algorithm | Size | Usage |
 |-----|-------------------|------|-------|
@@ -1431,7 +1534,7 @@ The `<ecash_token_string>` is a Cashu token (base64 string starting with `cashuA
 | firstInbox | secp256k1 | 32 bytes x-only public | Temporary Nostr receive address |
 | Ratchet-derived address | secp256k1 | 32 bytes x-only public | Per-message Nostr receive address |
 
-### 14.2 Encryption Algorithms
+### 15.2 Encryption Algorithms
 
 | Algorithm | Usage |
 |-----------|-------|
@@ -1441,7 +1544,7 @@ The `<ecash_token_string>` is a Cashu token (base64 string starting with `cashuA
 | **MLS** (TreeKEM + AEAD) | Large group encryption |
 | **AES-256-CTR** | Media file encryption |
 
-### 14.3 Signatures
+### 15.3 Signatures
 
 | Algorithm | Usage |
 |-----------|-------|
@@ -1449,7 +1552,7 @@ The `<ecash_token_string>` is a Cashu token (base64 string starting with `cashuA
 | **XEdDSA** | Signal prekey signatures (signed prekey, Kyber prekey) |
 | **Ed25519** | Nostr event signatures |
 
-### 14.4 PQXDH Key Agreement
+### 15.4 PQXDH Key Agreement
 
 ```
 Alice (initiator)                         Bob (responder)
@@ -1479,7 +1582,7 @@ Bob computes:
   SK = KDF(DH1 || DH2 || DH3 [|| DH4] || SS)
 ```
 
-### 14.5 Ratchet Address Derivation
+### 15.5 Ratchet Address Derivation
 
 ```
 derive_receiving_address(private_key: [u8; 32], public_key: [u8; 33]) -> String:
@@ -1493,7 +1596,7 @@ derive_receiving_address(private_key: [u8; 32], public_key: [u8; 33]) -> String:
 
 ---
 
-## 15. Implementation Checklist
+## 16. Implementation Checklist
 
 ### Phase 1: Identity & Transport
 - [ ] Generate/import Nostr identity from BIP-39 mnemonic
@@ -1550,6 +1653,7 @@ derive_receiving_address(private_key: [u8; 32], public_key: [u8; 33]) -> String:
 - [ ] Voice message with waveform data
 - [ ] Cashu ecash token send/receive
 - [ ] Lightning invoice send/receive
+- [ ] Ark arkoor transfer receipts (`arkTransfer`) — 1:1, Signal group, MLS group
 
 ### Phase 8: Robustness
 - [ ] Persist Signal session state (ratchet keys survive restarts)

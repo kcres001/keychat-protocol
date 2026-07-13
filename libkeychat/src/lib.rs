@@ -106,7 +106,7 @@ pub use media::{
     encrypt_file_with_key, EncryptedFile,
 };
 pub use message::{
-    FileCategory, ForwardFrom, KCCashuPayload, KCFilePayload, KCFilesPayload,
+    FileCategory, ForwardFrom, KCArkTransferPayload, KCCashuPayload, KCFilePayload, KCFilesPayload,
     KCFriendApprovePayload, KCFriendRejectPayload, KCFriendRequestPayload, KCLightningPayload,
     KCMessage, KCMessageKind, KCTextPayload, ReplyTo, SignalPrekeyAuth,
 };
@@ -118,7 +118,8 @@ pub use mls::{
     MLS_CIPHERSUITE,
 };
 pub use payment::{
-    attach_ecash_stamp, build_cashu_message, build_lightning_message, validate_cashu_token,
+    attach_ecash_stamp, build_ark_transfer_message, build_cashu_message, build_lightning_message,
+    validate_cashu_token,
 };
 pub use session::ChatSession;
 pub use signal_keys::{

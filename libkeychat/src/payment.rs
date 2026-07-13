@@ -3,7 +3,9 @@
 //! Builders for Cashu ecash and Lightning invoice KCMessages,
 //! plus ecash stamp formatting for relay delivery.
 
-use crate::message::{KCCashuPayload, KCLightningPayload, KCMessage, KCMessageKind};
+use crate::message::{
+    KCArkTransferPayload, KCCashuPayload, KCLightningPayload, KCMessage, KCMessageKind,
+};
 use crate::Result;
 use nostr::Event;
 
@@ -50,6 +52,31 @@ pub fn build_lightning_message(invoice: &str, amount: u64, memo: Option<&str>) -
     }
 }
 
+/// Build an Ark VTXO transfer chat message (§4.5, §14).
+pub fn build_ark_transfer_message(
+    account_id: &str,
+    recipient: &str,
+    amount: u64,
+    memo: Option<&str>,
+    id: Option<&str>,
+    status: Option<&str>,
+) -> KCMessage {
+    KCMessage {
+        v: 2,
+        id: Some(crate::message::uuid_v4()),
+        kind: KCMessageKind::ArkTransfer,
+        ark: Some(KCArkTransferPayload {
+            id: id.map(|s| s.to_string()),
+            account_id: account_id.to_string(),
+            recipient: recipient.to_string(),
+            amount,
+            memo: memo.map(|s| s.to_string()),
+            status: status.map(|s| s.to_string()),
+        }),
+        ..KCMessage::empty()
+    }
+}
+
 // ─── Cashu Token Validation ─────────────────────────────────────────────────
 
 /// Parse a Cashu token string, validate format (must start with "cashuA").
@@ -87,6 +114,28 @@ pub fn attach_ecash_stamp(event: &Event, ecash_token: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_ark_transfer_message_roundtrips() {
+        let msg = build_ark_transfer_message(
+            "ark:mainnet:ark.second.tech",
+            "ark1recipientaddress",
+            2100,
+            Some("lunch"),
+            Some("tx-1"),
+            None,
+        );
+        let json = msg.to_json().unwrap();
+        let parsed = KCMessage::try_parse(&json).unwrap();
+        assert_eq!(parsed.kind, KCMessageKind::ArkTransfer);
+        let ark = parsed.ark.unwrap();
+        assert_eq!(ark.account_id, "ark:mainnet:ark.second.tech");
+        assert_eq!(ark.recipient, "ark1recipientaddress");
+        assert_eq!(ark.amount, 2100);
+        assert_eq!(ark.memo.as_deref(), Some("lunch"));
+        assert_eq!(ark.id.as_deref(), Some("tx-1"));
+        assert!(ark.status.is_none());
+    }
 
     #[test]
     fn build_cashu_message_correct_fields() {

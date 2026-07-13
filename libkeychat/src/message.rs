@@ -17,6 +17,7 @@ pub enum KCMessageKind {
     Files,
     Cashu,
     LightningInvoice,
+    ArkTransfer,
     // Signal 1:1
     FriendRequest,
     FriendApprove,
@@ -76,6 +77,7 @@ impl KCMessageKind {
             Self::Files => "files",
             Self::Cashu => "cashu",
             Self::LightningInvoice => "lightningInvoice",
+            Self::ArkTransfer => "arkTransfer",
             Self::FriendRequest => "friendRequest",
             Self::FriendApprove => "friendApprove",
             Self::FriendReject => "friendReject",
@@ -128,6 +130,7 @@ impl KCMessageKind {
             "files" => Self::Files,
             "cashu" => Self::Cashu,
             "lightningInvoice" => Self::LightningInvoice,
+            "arkTransfer" => Self::ArkTransfer,
             "friendRequest" => Self::FriendRequest,
             "friendApprove" => Self::FriendApprove,
             "friendReject" => Self::FriendReject,
@@ -336,6 +339,21 @@ pub struct KCLightningPayload {
     pub message: Option<String>,
 }
 
+/// Ark VTXO transfer payload for Keychat chat messages (§4.5).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KCArkTransferPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub account_id: String,
+    pub recipient: String,
+    pub amount: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
 // ─── Envelope metadata types ─────────────────────────────────────────────────
 
 /// Reply reference (§4.6).
@@ -412,6 +430,9 @@ pub struct KCMessage {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lightning: Option<KCLightningPayload>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ark: Option<KCArkTransferPayload>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub friend_request: Option<KCFriendRequestPayload>,
@@ -548,6 +569,7 @@ impl KCMessage {
             files: None,
             cashu: None,
             lightning: None,
+            ark: None,
             friend_request: None,
             friend_approve: None,
             friend_reject: None,
@@ -862,6 +884,7 @@ mod tests {
             KCMessageKind::Files,
             KCMessageKind::Cashu,
             KCMessageKind::LightningInvoice,
+            KCMessageKind::ArkTransfer,
             KCMessageKind::FriendRequest,
             KCMessageKind::FriendApprove,
             KCMessageKind::FriendReject,
